@@ -16,7 +16,7 @@ This independent macOS project includes a Codex management skill, an MCP plugin 
 
 ## Install from GitHub
 
-This repository is private. Accept your GitHub invitation first and make sure Git on your Mac can access the repository. Review the source, then send this in a Codex chat.
+Review the source, then send this in a Codex chat.
 
 ```text
 $skill-installer install https://github.com/sharangbakshi/gpt-pins/tree/main/skills/gpt-pins
