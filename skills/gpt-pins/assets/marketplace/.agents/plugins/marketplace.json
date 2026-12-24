@@ -1,0 +1,10 @@
+{
+  "name": "gpt-pins",
+  "interface": {"displayName": "GPT Pins"},
+  "plugins": [{
+    "name": "pinned-messages",
+    "source": {"source": "local", "path": "./plugins/pinned-messages"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Productivity"
+  }]
+}

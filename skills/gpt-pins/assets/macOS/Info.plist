@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>local.pins.codex.selection</string>
+  <key>CFBundleName</key><string>Pin Codex Message</string>
+  <key>CFBundleDisplayName</key><string>Pin Codex Message</string>
+  <key>CFBundleExecutable</key><string>Pin Codex Message</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.5.0</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>LSUIElement</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSServices</key><array><dict>
+    <key>NSPortName</key><string>Pin Codex Message</string>
+    <key>NSMessage</key><string>pinCodexMessage</string>
+    <key>NSMenuItem</key><dict><key>default</key><string>Pin Codex Message</string></dict>
+    <key>NSKeyEquivalent</key><dict><key>default</key><string>K</string></dict>
+    <key>NSServiceDescription</key><string>Find the selected passage in your local Codex chats and pin the full message after confirmation.</string>
+    <key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
+    <key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.openai.codex</string></dict>
+  </dict></array>
+</dict></plist>

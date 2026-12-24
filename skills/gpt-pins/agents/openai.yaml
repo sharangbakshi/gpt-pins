@@ -1,0 +1,4 @@
+interface:
+  display_name: "GPT Pins"
+  short_description: "Set up Pinned Messages for Codex on Mac"
+  default_prompt: "Use $gpt-pins to check whether Pinned Messages is installed on this Mac."

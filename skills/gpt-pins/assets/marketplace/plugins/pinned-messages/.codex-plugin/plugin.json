@@ -1,0 +1,19 @@
+{
+  "name": "pinned-messages",
+  "version": "0.5.0",
+  "description": "Pin prompts and replies from your local Codex chats. Search and manage saved messages on this Mac.",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Pinned Messages",
+    "shortDescription": "Save and find messages across Codex chats",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "composerIcon": "./pin.svg",
+    "logo": "./pin.svg",
+    "brandColor": "#187762"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "pinned-messages": {
+      "command": "/usr/bin/python3",
+      "args": ["-I", "-B", "./server.py"],
+      "cwd": ".",
+      "env_vars": ["CODEX_HOME"]
+    }
+  }
+}
