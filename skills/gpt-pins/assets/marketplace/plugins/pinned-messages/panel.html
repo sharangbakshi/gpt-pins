@@ -191,6 +191,7 @@ function dialog(title,description,text){
 }
 const errors={
   source:'The original message is unavailable. Your saved copy is unchanged.',
+  search:'Selection search is unavailable. Choose a chat to browse its messages.',
   short:'Select a more distinctive phrase of at least six characters.',
   missing:'Desktop didn’t send a chat ID. Choose a chat to continue.',
   chat:'This chat isn’t available in the active local account.',
@@ -228,6 +229,7 @@ async function tool(name,params={}){
 function showError(code){
   const box=$('alert');
   box.replaceChildren(el('div','',errors[code]||errors.unavailable));box.hidden=false;
+  if(code==='search'&&data)box.append(button('Choose chat',choose,'chatIcon'));
   if(!data){
     $('empty').hidden=true;
     box.append(button('Choose chat',choose,'chatIcon'),button('All pins',allPins,'pin'));
@@ -794,6 +796,6 @@ addEventListener('message',e=>{
 });
 loading('Loading…');
 const watchdog=setTimeout(()=>initialResult({status:'timeout'}),25000);
-post('ui/initialize',{protocolVersion:'2026-01-26',appCapabilities:{},appInfo:{name:'Pinned Messages',version:'0.5.0'}},1);
+post('ui/initialize',{protocolVersion:'2026-01-26',appCapabilities:{},appInfo:{name:'Pinned Messages',version:'0.7.0'}},1);
 </script>
 </html>

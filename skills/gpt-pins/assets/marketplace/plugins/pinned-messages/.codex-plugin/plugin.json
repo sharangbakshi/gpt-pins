@@ -1,7 +1,7 @@
 {
   "name": "pinned-messages",
-  "version": "0.5.0",
-  "description": "Pin prompts and replies from your local Codex chats. Search and manage saved messages on this Mac.",
+  "version": "0.7.0",
+  "description": "Pin prompts and replies from your local Codex chats. Search and manage saved messages on this computer.",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Pinned Messages",

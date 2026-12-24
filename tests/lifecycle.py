@@ -1,6 +1,6 @@
-"""Test the local release through the real Skill Installer, CLI, MCP and Swift service.
+"""Test a release through the Skill Installer, native CLI, MCP and optional Mac service.
 
-Run with python3 -B tests/lifecycle.py on Apple silicon. GitHub transport is
+Run with python3 -B tests/lifecycle.py on Windows or Apple silicon. GitHub transport is
 replaced by local ZIP bytes. Every mutation targets a disposable home.
 """
 import importlib.util
@@ -18,6 +18,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = Path(os.environ.get("CODEX_HOME") or Path.home()/".codex") / "skills/.system/skill-installer/scripts"
 REPO = "example/gpt-pins"
+WINDOWS = sys.platform == "win32"
+PYTHON = sys.executable if WINDOWS else "/usr/bin/python3"
+CURRENT = json.loads((ROOT / "skills/gpt-pins/assets/marketplace/plugins/pinned-messages/"
+                      ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+_base, _patch = CURRENT.rsplit(".", 1)
+NEXT = f"{_base}.{int(_patch)+1}"
 
 
 def package(version, broken=False):
@@ -25,14 +31,14 @@ def package(version, broken=False):
     with zipfile.ZipFile(buf, "w") as archive:
         for f in (ROOT / "skills").rglob("*"):
             if f.is_file() and "__pycache__" not in f.parts and f.name != ".DS_Store":
-                raw = f.read_bytes().replace(b'0.5.0',version.encode())
+                raw = f.read_bytes().replace(CURRENT.encode(),version.encode())
                 if broken and f.name == "panel.html":
                     raw = b"<html>broken panel fixture</html>"
-                archive.writestr("gpt-pins-main/"+str(f.relative_to(ROOT)), raw)
+                archive.writestr("gpt-pins-main/"+f.relative_to(ROOT).as_posix(), raw)
     return buf.getvalue()
 
 
-def stage(dest, version="0.5.0", broken=False):
+def stage(dest, version=CURRENT, broken=False):
     sys.path.insert(0, str(INSTALLER))
     spec = importlib.util.spec_from_file_location("installer", INSTALLER / "install-skill-from-github.py")
     installer = importlib.util.module_from_spec(spec)
@@ -47,11 +53,17 @@ def stage(dest, version="0.5.0", broken=False):
 
 
 def test(root):
-    home = root/"Test Home"
+    home = root/"Test Home Zürich"
     codex = home/".codex"
     codex.mkdir(parents=True)
     env = dict(HOME=str(home),CODEX_HOME=str(codex),TMPDIR=str(root),LANG="en_US.UTF-8",
                PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+    if WINDOWS:
+        for key in ("SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "PATH", "PROCESSOR_ARCHITECTURE"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env.update(USERPROFILE=str(home), TEMP=str(root), TMP=str(root),
+                   LOCALAPPDATA=str(home/"Local"), APPDATA=str(home/"Roaming"))
     config = codex/"config.toml"
     original = '# an unrelated setting\ncheck_for_update_on_startup = false\n'
     config.write_text(original)
@@ -68,11 +80,13 @@ def test(root):
     service = home/"Library/Services/Pin Codex Message.service"
     receipt = codex/"gpt-pins/receipt.json"
 
-    def call(action, script=tool, failure=None, repo=REPO):
-        args = ["/usr/bin/python3","-I","-B",str(script),action]
+    def call(action, script=tool, failure=None, repo=REPO, shortcut=None):
+        args = [PYTHON,"-I","-B","-X","utf8",str(script),action]
+        if shortcut is not None:
+            args.append("--shortcut" if shortcut else "--no-shortcut")
         if repo and action in ("install","update"):
             args.extend(["--repo",repo])
-        result = subprocess.run(args,env=env,cwd=root,text=True,capture_output=True,timeout=360)
+        result = subprocess.run(args,env=env,cwd=root,encoding="utf-8",capture_output=True,timeout=360)
         log = result.stdout + result.stderr
         print(action,log.strip(),flush=True)
         assert (result.returncode != 0) == bool(failure), log
@@ -83,33 +97,54 @@ def test(root):
 
     call("diagnose")
     call("update", failure="Run install")
-    service.mkdir(parents=True)
+    conflict = codex/"gpt-pins" if WINDOWS else service
+    conflict.mkdir(parents=True)
     call("install", failure="unmanaged")
-    assert service.is_dir() and not receipt.exists()
-    service.rmdir()
+    assert conflict.is_dir() and not receipt.exists()
+    conflict.rmdir()
     call("install", repo=None)
-    assert service.is_dir()
+    assert service.is_dir() == (not WINDOWS)
+    if WINDOWS:
+        conf = json.loads((plugin/CURRENT/".mcp.json").read_text())["mcpServers"]["pinned-messages"]
+        assert Path(conf["command"]) == Path(PYTHON)
+        assert conf["args"] == ["-I", "-B", "-X", "utf8", "./server.py"]
     assert json.loads(receipt.read_text())["repo"] is None
+    if WINDOWS:
+        def active(version):
+            manifest = json.loads((plugin/version/".mcp.json").read_text(encoding="utf-8"))
+            enabled = "--shortcut" in manifest["mcpServers"]["pinned-messages"]["args"]
+            assert json.loads(receipt.read_text())["shortcut"] == enabled
+            return enabled
+        assert "helper compiled" in call("install", shortcut=True)
+        assert active(CURRENT)
+        call("install", shortcut=False)
+        assert not active(CURRENT)
+        call("install", shortcut=True)
     call("update")
     assert json.loads(receipt.read_text())["repo"] == REPO
     call("update",repo="different/gpt-pins",failure="repository changed")
-    assert (plugin/"0.5.0/.mcp.json").exists()
-    stamp = service.stat().st_ino
+    assert (plugin/CURRENT/".mcp.json").exists()
+    stamp = receipt.stat().st_ino
     assert "Already at" in call("install")
-    assert service.stat().st_ino == stamp
+    assert receipt.stat().st_ino == stamp
     call("diagnose")
-    (plugin/"0.5.0").rename(root/"missing-cache")
+    (plugin/CURRENT).rename(root/"missing-cache")
     call("install")
-    assert (plugin/"0.5.0/.mcp.json").is_file()
-    (service/"unmanaged").write_text("unrelated edit")
-    call("uninstall",failure="Another version owns")
-    assert (service/"unmanaged").read_text() == "unrelated edit"
-    (service/"unmanaged").unlink()
-    call("update", stage(root/"broken","0.5.1",True), failure="Incomplete panel")
-    assert json.loads(receipt.read_text())["version"] == "0.5.0"
+    assert (plugin/CURRENT/".mcp.json").is_file()
+    unrelated = (plugin/CURRENT if WINDOWS else service)/"unmanaged"
+    unrelated.write_text("unrelated edit")
+    call("uninstall",failure="Unexpected plugin cache" if WINDOWS else "Another version owns")
+    assert unrelated.read_text() == "unrelated edit"
+    unrelated.unlink()
+    call("update", stage(root/"broken",NEXT,True), failure="Incomplete panel")
+    assert json.loads(receipt.read_text())["version"] == CURRENT
+    if WINDOWS:
+        assert active(CURRENT)
     call("diagnose")
-    call("update", stage(root/"next","0.5.1"))
-    assert (plugin/"0.5.1/server.py").is_file() and not (plugin/"0.5.0").exists()
+    call("update", stage(root/"next",NEXT))
+    assert (plugin/NEXT/"server.py").is_file() and not (plugin/CURRENT).exists()
+    if WINDOWS:
+        assert active(NEXT)
     call("update", failure="older")
     call("diagnose")
     call("uninstall")

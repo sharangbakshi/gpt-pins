@@ -14,9 +14,17 @@ import sys
 import threading
 
 BASE = Path(__file__).resolve().parent
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    # Isolated Python (-I) omits the script directory. Load only our sibling.
+    sys.path.insert(0, str(BASE))
+    import windows_runtime
+    sys.path.pop(0)
 
 
 def desktop_cli():
+    if WINDOWS:
+        return windows_runtime.desktop_cli()
     relative = "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
     for directory in (Path("/Applications"), Path.home() / "Applications"):
         candidate = directory / relative
@@ -29,8 +37,8 @@ MIME = "text/html;profile=mcp-app"
 ICON = [{"src": "data:image/svg+xml;base64," + base64.b64encode(
     (BASE / "pin.svg").read_bytes()).decode(), "mimeType": "image/svg+xml"}]
 VIEWS = {"pins_library": "global", "pins_chat": "thread"}
-URIS = {name: f"ui://pinned-messages/{view}-v5.html" for name, view in VIEWS.items()}
-VERSION = "0.5.0"
+URIS = {name: f"ui://pinned-messages/{view}-v7.html" for name, view in VIEWS.items()}
+VERSION = "0.7.0"
 THREAD = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 LIMIT = 24
 PREVIEW = 2300
@@ -44,7 +52,8 @@ class ReaderError(Exception):
 @contextlib.contextmanager
 def reader():
     # A separate reader never starts, resumes or sends a turn to a chat.
-    with subprocess.Popen([desktop_cli(), "app-server", "--stdio"], cwd=BASE,
+    with subprocess.Popen([desktop_cli(), "app-server", "--stdio"], cwd=Path(sys.executable).parent if WINDOWS else BASE,
+                          creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8") as proc:
         incoming = queue.Queue()
@@ -101,7 +110,8 @@ def account_scope(rpc):
     workspace = (auth.get("workspaceRouting") or {}).get("chatgptAccountId")
     if user and workspace:
         return digest(user, workspace)
-    if not auth.get("requiresOpenaiAuth", True) and not auth.get("account"):
+    if (not auth.get("requiresOpenaiAuth", True) and not auth.get("account")
+            and not user and not workspace):
         return "local-profile"
     raise Unavailable("account")
 
@@ -133,12 +143,18 @@ def storage(scope, create=False):
     if not create and not path.exists():
         yield None
         return
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if WINDOWS:
+        try:
+            windows_runtime.ensure_private(path)
+        except OSError:
+            raise Unavailable("storage") from None
+    else:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or path.is_symlink():
         raise Unavailable("storage")
     with contextlib.closing(sqlite3.connect(path, timeout=4)) as db:
         # Reapplying the same permissions would change ctime on every read.
-        if (path.stat().st_mode & 0o7777) != 0o600:
+        if not WINDOWS and (path.stat().st_mode & 0o7777) != 0o600:
             path.chmod(0o600)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA secure_delete=ON")
@@ -302,6 +318,7 @@ def selection_matches(rpc, scope, args):
         chats = [r["thread"] for r in search["data"] if THREAD.fullmatch(r["thread"]["id"])]
         partial = bool(search.get("nextCursor"))
     matches = []
+    lookup_failed = False
     for chat in chats:
         if len(matches) >= 12:
             partial = True
@@ -341,7 +358,9 @@ def selection_matches(rpc, scope, args):
                     excerpt += "…"
                 matches.append(preview({**source, **row, "excerpt": excerpt}))
         except (ReaderError, Unavailable):
-            partial = True
+            lookup_failed = partial = True
+    if lookup_failed and not matches:
+        raise Unavailable("search")
     with storage(scope) as db:
         for row in matches:
             pin = db.execute("SELECT pinned FROM pins WHERE thread=? AND turn=? AND id=?",
@@ -549,7 +568,10 @@ def perform(rpc, scope, name, args, meta):
     if name == "pins_version":
         return {"page": "version"}
     if name == "pins_match":
-        return selection_matches(rpc, scope, args)
+        try:
+            return selection_matches(rpc, scope, args)
+        except ReaderError:
+            raise Unavailable("search") from None
     if name == "pins_library":
         return library(scope, {})
     if name == "pins_chat":
@@ -588,7 +610,10 @@ def tool_result(name, params):
                 _watched_scope = scope
                 # Stamp before reading so a concurrent commit causes another refresh.
                 stamp = version(scope)
-                data = {"status": "ok", **stamp, **perform(rpc, scope, name, args, params.get("_meta") or {})}
+                meta = params.get("_meta") or {}
+                if name == "pins_save" and meta.get("expectedStore", stamp["store"]) != stamp["store"]:
+                    raise Unavailable("account")
+                data = {"status": "ok", **stamp, **perform(rpc, scope, name, args, meta)}
     except Unavailable as err:
         data = {"status": str(err)}
     except queue.Empty:
@@ -620,7 +645,9 @@ def dispatch(method, params):
         resource = params.get("uri")
         for name, uri in URIS.items():
             if uri == resource:
-                html = (BASE / "panel.html").read_text().replace("__VIEW__", VIEWS[name])
+                html = (BASE / "panel.html").read_text(encoding="utf-8").replace("__VIEW__", VIEWS[name])
+                if WINDOWS:
+                    html = html.replace("⌘V", "Ctrl+V").replace("⌘C", "Ctrl+C").replace("this Mac", "this PC")
                 return {"contents": [{"uri": uri, "mimeType": MIME, "text": html,
                                       "_meta": {"ui": {"prefersBorder": False,
                                          "csp": {"connectDomains": [], "resourceDomains": []}}}}]}
@@ -632,12 +659,18 @@ def dispatch(method, params):
 
 
 def main():
+    shortcut_started = False
     for line in sys.stdin:
         response = {"jsonrpc": "2.0", "id": None}
         try:
             request = json.loads(line)
             if not isinstance(request, dict):
                 raise ValueError()
+            # One-shot diagnostic and shortcut RPCs do not start a helper.
+            if (WINDOWS and not shortcut_started and sys.argv[1:] == ["--shortcut"]
+                    and request.get("method") == "notifications/initialized"):
+                shortcut_started = True
+                threading.Thread(target=windows_runtime.run_shortcut, args=(BASE,), daemon=True).start()
             if "id" not in request:
                 continue
             response["id"] = request["id"]
@@ -654,5 +687,11 @@ def main():
 
 
 if __name__ == "__main__":
-    os.umask(0o077)
+    if WINDOWS:
+        # Release the installed plugin directory so Windows can update it.
+        os.chdir(Path(sys.executable).parent)
+    else:
+        os.umask(0o077)
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     main()
